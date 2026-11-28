@@ -188,6 +188,14 @@ async function pollForUploadAsset(filePath: string, asset: Asset) {
     });
 
     return pollForAssetReady(filePath, processingAsset);
+  } else if (['errored', 'cancelled', 'timed_out'].includes(muxUpload.status)) {
+    log.error(log.label(`Upload ${muxUpload.status}:`), filePath);
+    log.space(chalk.gray('>'), log.label('Mux Upload ID:'), uploadId);
+
+    return updateAsset(filePath, {
+      status: 'error',
+      error: muxUpload.error,
+    });
   } else {
     // We should do something in here that allows us to complain loudly if the server is killed before we get here.
     await sleep(1000);
@@ -270,13 +278,17 @@ export async function uploadLocalFile(asset: Asset) {
 
   try {
     // I'm having to do some annoying, defensive typecasting here becuase we need to fix some OAS spec stuff.
-    await uFetch(upload.url as string, {
+    const response = await uFetch(upload.url as string, {
       method: 'PUT',
       // @ts-ignore
       body: stream,
       duplex: 'half',
     });
     stream.close();
+
+    if (!response.ok) {
+      throw new Error(`Upload failed with status ${response.status} ${response.statusText}`);
+    }
   } catch (e) {
     log.error('Error uploading to the Mux upload URL');
     console.error(e);
