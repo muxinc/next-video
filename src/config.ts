@@ -31,6 +31,50 @@ export type VideoConfigComplete = {
 
   /* An optional function to generate the local asset path for remote sources. */
   remoteSourceAssetPath?: (url: string) => string;
+
+  /* Optional restrictions for importing remote (http/https) video sources. */
+  remoteSources?: RemoteSourcesConfig;
+};
+
+export type RemoteSourcesConfig = {
+  /**
+   * Called before a POST request to the API route imports a video. Return `true`
+   * to allow it; anything else rejects it with a 403, and if it throws the request
+   * fails. The request body has already been read, so check
+   * headers or cookies instead. GET requests that import string sources in
+   * development don't go through it.
+   */
+  authorize?: (request: Request, url: string) => boolean | Promise<boolean>;
+
+  /**
+   * Remote sources that resolve to loopback, private, link-local or other non-public
+   * addresses are rejected, so the API route can't be used to read internal services.
+   * List the hostnames allowed to resolve to those addresses, e.g. `['localhost']`,
+   * or set `true` to turn the check off. Only `true` makes remote sources go through
+   * a global dispatcher set with undici's `setGlobalDispatcher`, like a proxy or an
+   * `Agent` with its own CA. For a custom CA, `NODE_EXTRA_CA_CERTS` works without it.
+   *
+   * Anyone who can call the API route can read an allowed host on any port or path,
+   * so use this only in development or together with `authorize`.
+   *
+   * Only applies to providers that download the source themselves:
+   * amazon-s3, backblaze, cloudflare-r2 and vercel-blob.
+   */
+  allowPrivateHosts?: boolean | string[];
+
+  /**
+   * Maximum size of a remote source in bytes. Larger sources are rejected, and so are
+   * sources without a Content-Length header or with a compressed body, because their
+   * size can't be checked before uploading.
+   * Only applies to providers that download the source themselves.
+   */
+  maxSize?: number;
+
+  /**
+   * Content types a remote source can have, e.g. `['video/*']`. Others are rejected.
+   * Only applies to providers that download the source themselves.
+   */
+  allowedContentTypes?: string[];
 };
 
 export type NewAssetSettings = {
@@ -121,8 +165,10 @@ declare global {
 
 // globalThis is used here because in Next 15 when a next.config.ts is transpiled and imported
 // I believe this module is imported again in a different context and the module state is lost.
+// The same happens when the API route bundles its own copy of this module, so only set the
+// defaults once: resetting them would drop the config `withNextVideo` set in next.config.
 
-globalThis.__nextVideo = {
+globalThis.__nextVideo ??= {
   configComplete: videoConfigDefault,
   configIsDefined: false
 };

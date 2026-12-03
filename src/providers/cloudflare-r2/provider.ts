@@ -2,7 +2,6 @@ import { ReadStream, createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import fs from 'node:fs/promises';
 import { env } from 'node:process';
-import { fetch as uFetch } from 'undici';
 import chalk from 'chalk';
 import cuid2 from '@paralleldrive/cuid2';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -10,7 +9,7 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { updateAsset, Asset } from '../../assets.js';
 import { getVideoConfig } from '../../config.js';
 import { findBucket, createBucket, putBucketCors, putObject } from '../../utils/s3.js';
-import { createAssetKey } from '../../utils/provider.js';
+import { createAssetKey, fetchRequestedFile } from '../../utils/provider.js';
 import { isRemote } from '../../utils/utils.js';
 import log from '../../utils/logger.js';
 import { publicAccessR2Bucket } from '../../utils/r2.js';
@@ -170,16 +169,10 @@ export async function uploadRequestedFile(asset: Asset) {
 
   await initR2();
 
-  const response = await uFetch(filePath);
-  const size = Number(response.headers.get('content-length'));
-  const stream = response.body;
+  const source = await fetchRequestedFile(filePath);
+  if (!source) return;
 
-  if (!stream) {
-    log.error('Error fetching the requested file:', filePath);
-    return;
-  }
-
-  return putAsset(filePath, size, Readable.fromWeb(stream));
+  return putAsset(filePath, source.size, Readable.fromWeb(source.stream));
 }
 
 async function putAsset(filePath: string, size: number, stream: ReadStream | Readable) {

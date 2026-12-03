@@ -2,6 +2,9 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { callHandler } from './process.js';
 import { assertSafeAssetSource, createAsset, getAsset } from './assets.js';
 import { getVideoConfig } from './config.js';
+import log from './utils/logger.js';
+
+type IncomingRequest = Request | NextApiRequest;
 
 // App Router
 export async function GET(request: Request) {
@@ -15,7 +18,7 @@ export async function GET(request: Request) {
 // App Router
 export async function POST(request: Request) {
   const { url } = await request.json();
-  const { status, data } = await postRequest(url);
+  const { status, data } = await postRequest(url, request);
   // @ts-ignore - Response.json() is only valid from TypeScript 5.2
   return Response.json(data, { status });
 }
@@ -24,7 +27,7 @@ export async function POST(request: Request) {
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   if (req.method === 'POST') {
-    const { status, data } = await postRequest(String(req.body.url));
+    const { status, data } = await postRequest(String(req.body.url), req);
     res.status(status).json(data);
     return;
   }
@@ -74,12 +77,16 @@ async function getRequest(url?: string | null) {
   return { status: 200, data: asset };
 }
 
-async function postRequest(url?: string | null) {
+async function postRequest(url: string | null | undefined, request: IncomingRequest) {
   if (!url) {
     return {
       status: 400,
       data: { error: 'url parameter is required' }
     };
+  }
+
+  if (!(await isAuthorized(request, url))) {
+    return { status: 403, data: { error: 'not authorized' } };
   }
 
   try {
@@ -100,7 +107,39 @@ async function postRequest(url?: string | null) {
     await callHandler('request.video.added', asset, videoConfig);
 
     return { status: 200, data: asset };
-  } catch {
+  } catch (err) {
+    log.error('Error importing the requested file:', url);
+    console.error(err);
     return { status: 500, data: { error: 'could not create asset' } };
   }
+}
+
+// `remoteSources.authorize` lets apps restrict who can import videos through this route.
+// Only `true` allows the import, so a callback that returns something else by mistake
+// (a header value, a user object) doesn't open the route. If it throws, so does the request.
+async function isAuthorized(request: IncomingRequest, url: string) {
+  const { remoteSources } = await getVideoConfig();
+  if (!remoteSources?.authorize) return true;
+  return (await remoteSources.authorize(toFetchRequest(request), url)) === true;
+}
+
+// The Pages Router passes a Node request, so `authorize` gets a Fetch API Request either way.
+function toFetchRequest(request: IncomingRequest): Request {
+  if (request instanceof Request) return request;
+
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(request.headers)) {
+    for (const item of [value].flat()) {
+      if (item !== undefined) headers.append(name, item);
+    }
+  }
+
+  let url;
+  try {
+    url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+  } catch {
+    url = new URL(request.url ?? '/', 'http://localhost');
+  }
+
+  return new Request(url, { method: request.method, headers });
 }

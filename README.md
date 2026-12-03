@@ -315,7 +315,66 @@ export default function Page() {
 ```
 
 > [!IMPORTANT]
-> The `/api/video` route is unauthenticated by default. The handler only serves asset descriptors that resolve inside the configured video `folder` (default `videos/`) — requests for paths outside that folder return `404`. If you expose this route in production, consider gating it behind authentication.
+> The `/api/video` route is unauthenticated by default. The handler only serves asset descriptors that resolve inside the configured video `folder` (default `videos/`) — requests for paths outside that folder return `404`. `POST` requests (accepted by the `POST` export and the Pages Router handler) import any remote URL they're given, so if you expose them in production, restrict them with [`remoteSources.authorize`](#restrict-remote-video-imports) or gate the route behind authentication.
+
+</details>
+
+<details>
+<summary><strong>Restrict remote video imports</strong></summary>
+
+#### Restrict remote video imports
+
+With the `amazon-s3`, `backblaze`, `cloudflare-r2` and `vercel-blob` providers, your server downloads remote videos and uploads them to your storage. Mux downloads them itself.
+
+Remote URLs that resolve to loopback, private, link-local or other non-public addresses are rejected, so the API route can't be used to read internal services. The `remoteSources` option lets you allow trusted private hosts and add more restrictions.
+
+The API route has to see this config, so define it in a next-video config file that the route imports, as with the [storage hooks](#asset-metadata-storage-hooks-callbacks). A config passed only to `withNextVideo` in `next.config` isn't loaded by standalone builds (`output: 'standalone'`), so the route wouldn't get `authorize` there.
+
+```js
+// next-video.mjs
+import { NextVideo } from 'next-video/process';
+
+export const { GET, POST, handler, withNextVideo } = NextVideo({
+  provider: 'amazon-s3',
+  remoteSources: {
+    // Only import through POST requests with a valid token.
+    authorize: (request, url) => {
+      const token = process.env.VIDEO_IMPORT_TOKEN;
+      // Without the check, an unset token would accept `Bearer undefined`.
+      return Boolean(token) && request.headers.get('authorization') === `Bearer ${token}`;
+    },
+    // Trusted hosts that resolve to private addresses.
+    allowPrivateHosts: ['localhost', 'media.internal'],
+    // Reject sources over 2 GB or that aren't videos.
+    maxSize: 2 * 1024 ** 3,
+    allowedContentTypes: ['video/*'],
+  },
+});
+```
+
+```js
+// app/api/video/route.js
+export { GET, POST } from '@/next-video';
+```
+
+```js
+// pages/api/video/[[...handler]].js
+export { handler as default } from '@/next-video';
+```
+
+Use this file's `withNextVideo` in your `next.config.mjs` too (`export default withNextVideo(nextConfig);`).
+
+| Option | Accepts | Default | Description |
+| --- | --- | --- | --- |
+| `authorize(request, url)` | A function, sync or async | Not set: `POST` imports are open | Called before a `POST` request to the API route imports a video, with a Fetch `Request` in the Pages Router too. The body has already been read, so check headers or cookies. Return `true` to allow it; anything else rejects it with a `403`, and if it throws, the request fails. `GET` requests that import string sources in development don't go through it. |
+| `allowPrivateHosts` | A list of hostnames or IP addresses, e.g. `['localhost', 'minio']`, or `true` | Not set: every private address is rejected | Hosts allowed to resolve to private addresses; every other host is still checked. Names match exactly, ignoring case, with no wildcards or subdomains, on any port. `true` turns the check off for every host. Remote sources skip a dispatcher set with undici's `setGlobalDispatcher`, like a proxy or an `Agent` with its own CA, unless this is `true`. For a custom CA, `NODE_EXTRA_CA_CERTS` works without turning the check off. |
+| `maxSize` | A number of bytes, e.g. `2 * 1024 ** 3` | No limit | Maximum size of a remote source. Sources without a `Content-Length` header or with a compressed body are rejected too, because their size can't be checked before uploading. |
+| `allowedContentTypes` | A list of content types, exact (`video/mp4`) or by family (`video/*`) | Any | Content types a remote source can have. Parameters like `; codecs=...` and case are ignored, and sources without a `Content-Type` are rejected. |
+
+> [!WARNING]
+> Anyone who can call the API route can read a host listed in `allowPrivateHosts` on any port or path, and any host with `allowPrivateHosts: true`. Use it only in development, or together with `authorize`.
+
+`allowPrivateHosts`, `maxSize` and `allowedContentTypes` only apply to the providers that download the video. Rejected sources are logged and their asset gets the `error` status. After changing the config, delete the asset's JSON file to import it again.
 
 </details>
 

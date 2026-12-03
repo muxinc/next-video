@@ -1,11 +1,10 @@
 import { ReadStream, createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
-import { fetch as uFetch } from 'undici';
 import { put } from '@vercel/blob';
 import chalk from 'chalk';
 
 import { updateAsset, Asset } from '../../assets.js';
-import { createAssetKey } from '../../utils/provider.js';
+import { createAssetKey, fetchRequestedFile } from '../../utils/provider.js';
 import { isRemote } from '../../utils/utils.js';
 import log from '../../utils/logger.js';
 
@@ -67,16 +66,10 @@ export async function uploadRequestedFile(asset: Asset) {
     status: 'uploading'
   });
 
-  const response = await uFetch(filePath);
-  const size = Number(response.headers.get('content-length'));
-  const stream = response.body;
+  const source = await fetchRequestedFile(filePath);
+  if (!source) return;
 
-  if (!stream) {
-    log.error('Error fetching the requested file:', filePath);
-    return;
-  }
-
-  return putAsset(filePath, size, stream as ReadableStream);
+  return putAsset(filePath, source.size, source.stream as ReadableStream);
 }
 
 async function putAsset(filePath: string, size: number, stream: ReadStream | ReadableStream) {
