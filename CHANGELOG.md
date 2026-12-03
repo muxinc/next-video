@@ -1,3 +1,12 @@
+# [2.9.0](https://github.com/muxinc/next-video/compare/v2.8.3...v2.9.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* encode object keys in storage provider URLs ([#434](https://github.com/muxinc/next-video/issues/434)) ([3b477c1](https://github.com/muxinc/next-video/commit/3b477c11d5b0f91d8fd22167b5a2f340d1144d32))
+
+
+
 ## [2.8.3](https://github.com/muxinc/next-video/compare/v2.8.2...v2.8.3) (2026-10-28)
 
 
